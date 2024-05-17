@@ -3,6 +3,7 @@ import parseRequest from "./parse";
 import downloadVideo from "./download";
 import observeDom from "./observe";
 import Button from "./button.html";
+import ExternalLink from "./external-link.html"
 import Mustache from "mustache";
 
 const videoList = [];
@@ -26,6 +27,19 @@ observeDom(function ({ $group, $image }) {
       .querySelector("svg")
       .getBoundingClientRect();
 
+    const mixedVideos = videoList
+        .filter(function (v) {
+          return v.entityId === findVideo.entityId;
+        })
+        .filter(function (value, index, self) {
+          return (
+            index ===
+            self.findIndex(function (find) {
+              return find.id === value.id;
+            })
+          );
+        });
+
     const $button = document.createElement("button");
     $button.classList.add("extension-button");
     $button.setAttribute("role", "button");
@@ -38,29 +52,45 @@ observeDom(function ({ $group, $image }) {
       })
     );
     $group.appendChild($button);
+    // link($group, mixedVideos[0], width, height)
     $button.addEventListener("click", async function (event) {
       event.preventDefault();
       event.stopImmediatePropagation();
 
       this.disabled = true;
       this.classList.add("loading");
-      const mixedVideos = videoList
-        .filter(function (v) {
-          return v.entityId === findVideo.entityId;
-        })
-        .filter(function (value, index, self) {
-          return (
-            index ===
-            self.findIndex(function (find) {
-              return find.id === value.id;
-            })
-          );
-        });
-      for (const video of mixedVideos) {
-        await downloadVideo(video.video, video.text);
-      }
+      let videoUrls = mixedVideos.map(vid => vid.video)
+      // for (const video of mixedVideos) {
+      //   await downloadVideo(video.video, video.text);
+      // }
+      //
+      chrome.runtime.sendMessage("jgklidcgogalpfifgodfbfjegocpjehh", {
+        action: 'download',
+        payload: {urls: videoUrls}
+      })
       this.classList.remove("loading");
       this.classList.add("success");
     });
   }
 });
+
+export function link($group, video, width, height) {
+  const $link = document.createElement('a');
+  $link.href = video.video
+  $link.title = 'Right click and choose save link as to download'
+  $link.target = '_blank'
+  $link.setAttribute("download", `${video.text}.mp4`);
+  $link.classList.add("extension-button");
+  $link.setAttribute('role', 'button');
+  $link.insertAdjacentHTML(
+    "beforeend",
+    Mustache.render(ExternalLink, {
+      width,
+      height,
+    })
+  );
+  // $link.addEventListener('click', e => {
+  //   e.preventDefault()    
+  // })
+  $group.appendChild($link);
+}
