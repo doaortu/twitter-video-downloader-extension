@@ -1,4 +1,4 @@
-import browser, { runtime } from "webextension-polyfill";
+import browser from "webextension-polyfill";
 
 browser.runtime.onInstalled.addListener(function() {
   chrome.contextMenus.create({
@@ -29,7 +29,7 @@ function keepAlive() {
 let nativePort = undefined;
 let totalJob = 0, successJob = 0;
 
-chrome.contextMenus.onClicked.addListener((info, tab) => {
+chrome.contextMenus.onClicked.addListener((info) => {
   if (info.menuItemId == "start-session") {
     nativePort = connectNative();
     let keepAliveRef = keepAlive();
@@ -45,22 +45,36 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
 });
 
-chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) => {
-  switch (message.action) {
-    case "download":
-      if(!nativePort) nativePort = connectNative()
-      nativePort.postMessage({
-        action: "download",
-        payload: message.payload,
-      });
-      totalJob += 1;
-      showNotif('Download Progress', 'adding 1 job, total job: ' + totalJob)
-      break;
-    default:
-      console.log("unknown command");
-      break;
+function handleMessage(message) {
+  if (message?.action !== "download") {
+    console.log("unknown command");
+    return;
   }
-});
+  if (!nativePort) {
+    nativePort = connectNative();
+  }
+  if (!nativePort) {
+    showNotif("Download Failed", "Native messaging host is not installed");
+    return;
+  }
+  try {
+    nativePort.postMessage({
+      action: "download",
+      payload: message.payload,
+    });
+    totalJob += 1;
+    showNotif("Download Progress", "adding 1 job, total job: " + totalJob);
+  } catch (e) {
+    console.error("failed to send message to native host", e);
+    nativePort = undefined;
+    showNotif("Download Failed", String(e?.message ?? e));
+  }
+}
+
+// Requests are relayed by inject.js (isolated content script). Keep the
+// external listener as well so older injected builds keep working.
+chrome.runtime.onMessage.addListener(handleMessage);
+chrome.runtime.onMessageExternal.addListener(handleMessage);
 
 function onNativeMessage(message) {
   console.log(message);
@@ -83,13 +97,23 @@ function showNotif(title, message) {
 }
 
 function onDisconnected() {
-  console.log("native disconnected", runtime.lastError);
+  const lastError = chrome.runtime.lastError;
+  console.error("native disconnected", lastError?.message ?? lastError);
+  nativePort = undefined;
+  if (lastError) {
+    showNotif("Native host disconnected", lastError.message);
+  }
 }
 
 function connectNative() {
-  var hostName = "com.sample.native_msg_golang";
-  let port = chrome.runtime.connectNative(hostName);
-  port.onMessage.addListener(onNativeMessage);
-  port.onDisconnect.addListener(onDisconnected);
-  return port;
+  const hostName = "com.sample.native_msg_golang";
+  try {
+    const port = chrome.runtime.connectNative(hostName);
+    port.onMessage.addListener(onNativeMessage);
+    port.onDisconnect.addListener(onDisconnected);
+    return port;
+  } catch (e) {
+    console.error("failed to connect to native host", e);
+    return undefined;
+  }
 }

@@ -18,12 +18,16 @@ export default function (response) {
  */
 function parseInstructions(instructions) {
   const resultMap = {};
-  const pinnedTweet = instructions.find(i => i.type == "TimelinePinEntry") 
-  if (pinnedTweet) {
-    const res = parseTweet(pinnedTweet?.entry?.content?.itemContent?.tweet_results?.result)
+  const addTweet = (result) => {
+    const res = parseTweetResult(result);
     if (res) {
-      resultMap[res.id] = res
+      resultMap[res.id] = res;
     }
+  };
+
+  const pinnedTweet = instructions.find(i => i.type == "TimelinePinEntry")
+  if (pinnedTweet) {
+    addTweet(pinnedTweet?.entry?.content?.itemContent?.tweet_results?.result);
   }
   const tweetsData = instructions.find((i) => i.type == "TimelineAddEntries");
   if (!tweetsData) {
@@ -32,47 +36,58 @@ function parseInstructions(instructions) {
 
   tweetsData.entries.forEach((tweet) => {
     const data = tweet?.content?.itemContent?.tweet_results?.result;
-    if (data?.legacy && "retweeted_status_result" in data?.legacy) {
-      const res = parseTweet(data?.legacy?.retweeted_status_result?.result);
-      if (!res) {
-        return;
-      }
-      resultMap[res.id] = res;
-    } else if (data?.tweet) {
-      const res = parseTweet(data?.tweet);
-      if (!res) {
-        return;
-      }
-      resultMap[res.id] = res;
-    } else if (data === undefined) {
-      // conversatoin tweets and profile media tabs
-      if (tweet?.content?.items) {
-        tweet?.content?.items?.forEach((item) => {
-          const res = parseTweet(item?.item?.itemContent?.tweet_results?.result);
-          if (!res) {
-            return;
-          }
-          resultMap[res.id] = res;
-        });
-      } else {
-        // console.log('unparsed: ', tweet)
-      }
-    } else {
-      const res = parseTweet(data);
-      if (!res) {
-        // console.log("generic data not parsed: ", data);
-        return;
-      }
-      resultMap[res.id] = res;
+    if (data !== undefined) {
+      addTweet(data);
+      return;
+    }
+    // conversation tweets and profile media tabs
+    if (tweet?.content?.items) {
+      tweet.content.items.forEach((item) => {
+        addTweet(item?.item?.itemContent?.tweet_results?.result);
+      });
     }
   });
 
   return resultMap;
 }
 
+function parseTweetResult(result) {
+  const tweet = unwrapTweet(result);
+  if (!tweet) return false;
+  try {
+    return parseTweet(tweet);
+  } catch (e) {
+    // One malformed tweet should not drop the whole response.
+    console.error("failed to parse tweet", e);
+    return false;
+  }
+}
+
+/**
+ * X wraps timeline tweets in TweetWithVisibilityResults and nested retweets in
+ * legacy.retweeted_status_result. Unwrap them until we reach the actual tweet.
+ */
+function unwrapTweet(result) {
+  let tweet = result;
+  for (let i = 0; tweet && i < 5; i++) {
+    if (tweet.__typename === "TweetWithVisibilityResults" && tweet.tweet) {
+      tweet = tweet.tweet;
+    } else if (tweet.tweet && !tweet.legacy) {
+      tweet = tweet.tweet;
+    } else if (tweet.legacy?.retweeted_status_result?.result) {
+      tweet = tweet.legacy.retweeted_status_result.result;
+    } else {
+      break;
+    }
+  }
+  return tweet;
+}
+
 function parseTweet(tweet) {
   if (!tweet?.legacy?.extended_entities) return false;
-  // console.log(tweet)
+  // X moved user fields from legacy to core/avatar (2025+ API shape).
+  const user = tweet?.core?.user_results?.result;
+  const userLegacy = user?.legacy;
   return {
     id: tweet?.rest_id,
     type: "media",
@@ -80,15 +95,21 @@ function parseTweet(tweet) {
     media: parseMedia(tweet?.legacy?.extended_entities),
     account: {
       avatar:
-        tweet?.core?.user_results?.result?.legacy?.profile_image_url_https,
-      username: tweet?.core?.user_results?.result?.legacy?.screen_name,
-      fullName: tweet["core"]["user_results"]["result"]["legacy"]["name"],
+        user?.avatar?.image_url ??
+        userLegacy?.profile_image_url_https ??
+        defaultAvatar.avatar,
+      username:
+        user?.core?.screen_name ??
+        userLegacy?.screen_name ??
+        defaultAvatar.username,
+      fullName:
+        user?.core?.name ?? userLegacy?.name ?? defaultAvatar.fullName,
     },
     stats: {
       comments: tweet?.legacy?.reply_count ?? 0,
       repost: tweet?.legacy?.retweet_count ?? 0,
-      like: tweet["legacy"]["favorite_count"],
-      view: 0,
+      like: tweet?.legacy?.favorite_count ?? 0,
+      view: Number(tweet?.views?.count ?? tweet?.legacy?.view_count ?? 0),
     },
   };
 }
@@ -114,30 +135,38 @@ function parseTweet(tweet) {
 // }
 
 function parseMedia(extended_entities) {
-  if (!extended_entities) return [];
-  /** @type {any[]} */
-  const medias = extended_entities.media;
-  return medias.filter(onlyVideoAndPhoto).map((media) => {
-    return {
-      id: media.id_str,
-      type: media.type,
-      media_url:
-        media.type == "photo" ? media.media_url_https : extractVideoUrl(media),
-    };
-  });
+  const medias = extended_entities?.media;
+  if (!Array.isArray(medias)) return [];
+  return medias
+    .filter(onlyVideoAndPhoto)
+    .map((media) => {
+      return {
+        id: media.id_str,
+        type: media.type,
+        media_url:
+          media.type == "photo"
+            ? media.media_url_https
+            : extractVideoUrl(media),
+      };
+    })
+    .filter((media) => media.media_url);
 }
 
 function extractVideoUrl(media) {
-  const video = media.video_info.variants
+  const variants = media?.video_info?.variants;
+  if (!Array.isArray(variants)) {
+    return media?.media_url_https;
+  }
+  const video = variants
     .filter(function (variant) {
       return variant.content_type === "video/mp4";
     })
     .sort(function (first, second) {
-      return second.bitrate - first.bitrate;
+      return (second.bitrate ?? 0) - (first.bitrate ?? 0);
     })
     .shift();
 
-  return video.url;
+  return video?.url;
 }
 
 function findV2(source, key) {

@@ -1,1 +1,1 @@
-(()=>{var e=document.createElement("script");e.src=chrome.runtime.getURL("content.js"),(document.head||document.documentElement).appendChild(e)})();
+window.addEventListener("message",(function(o){if(o.source===window){var a=o.data;a&&"twitter-video-downloader"===a.source&&"download"===a.action&&chrome.runtime.sendMessage({action:"download",payload:a.payload})}}));

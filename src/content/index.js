@@ -15,7 +15,7 @@ onRequestDone(function (response) {
   }
 });
 
-observeDom(function ({ $group, $image, postID }) {
+observeDom(function ({ $group, postID }) {
   const findVideo = postID in videoMap
   if(!findVideo) {
     // console.log(`video not found, with ID: ${postID}`)
@@ -25,9 +25,10 @@ observeDom(function ({ $group, $image, postID }) {
   );
   if (findVideo && !checkExtensionButton) {
     $group.setAttribute("data-twitter-video-downloader-extension", "true");
-    const { width, height } = $group
-      .querySelector("svg")
-      .getBoundingClientRect();
+    const $svg = $group.querySelector("svg");
+    const { width, height } = $svg
+      ? $svg.getBoundingClientRect()
+      : { width: 20, height: 20 };
 
     const $button = document.createElement("button");
     $button.classList.add("extension-button");
@@ -52,10 +53,17 @@ observeDom(function ({ $group, $image, postID }) {
       //   await downloadVideo(video.video, video.text);
       // }
       //
-      chrome.runtime.sendMessage("jgklidcgogalpfifgodfbfjegocpjehh", {
-        action: 'download',
-        payload: { data: videoMap[postID] }
-      })
+      // This script runs in the page's main world (needed to hook
+      // XMLHttpRequest), so relay the request through the isolated content
+      // script instead of relying on a hardcoded extension ID.
+      window.postMessage(
+        {
+          source: "twitter-video-downloader",
+          action: "download",
+          payload: { data: videoMap[postID] },
+        },
+        "*"
+      );
       this.classList.remove("loading");
       this.classList.add("success");
     });
