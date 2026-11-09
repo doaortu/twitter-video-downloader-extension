@@ -1,4 +1,4 @@
-import browser from "webextension-polyfill";
+import browser, { runtime } from "webextension-polyfill";
 
 browser.runtime.onInstalled.addListener(function() {
   chrome.contextMenus.create({
@@ -48,11 +48,10 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) => {
   switch (message.action) {
     case "download":
-      const { urls } = message.payload;
       if(!nativePort) nativePort = connectNative()
       nativePort.postMessage({
         action: "download",
-        payload: {urls},
+        payload: message.payload,
       });
       totalJob += 1;
       showNotif('Download Progress', 'adding 1 job, total job: ' + totalJob)
@@ -84,7 +83,7 @@ function showNotif(title, message) {
 }
 
 function onDisconnected() {
-  console.log("native disconnected");
+  console.log("native disconnected", runtime.lastError);
 }
 
 function connectNative() {

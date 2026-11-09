@@ -6,18 +6,20 @@ import Button from "./button.html";
 import ExternalLink from "./external-link.html"
 import Mustache from "mustache";
 
-const videoList = [];
+let videoMap = {};
 onRequestDone(function (response) {
-  const requestVideos = parseRequest(response);
-  if (requestVideos.length) {
-    videoList.push(...requestVideos);
+  const parsedTweets = parseRequest(response);
+  if (parsedTweets) {
+    // console.log(parsedTweets)
+    videoMap = { ...videoMap, ...parsedTweets }
   }
 });
 
-observeDom(function ({ $group, $image }) {
-  const findVideo = videoList.find(function (video) {
-    return $image.src.indexOf(video.photo) > -1;
-  });
+observeDom(function ({ $group, $image, postID }) {
+  const findVideo = postID in videoMap
+  if(!findVideo) {
+    // console.log(`video not found, with ID: ${postID}`)
+  }
   const checkExtensionButton = $group.getAttribute(
     "data-twitter-video-downloader-extension"
   );
@@ -26,19 +28,6 @@ observeDom(function ({ $group, $image }) {
     const { width, height } = $group
       .querySelector("svg")
       .getBoundingClientRect();
-
-    const mixedVideos = videoList
-        .filter(function (v) {
-          return v.entityId === findVideo.entityId;
-        })
-        .filter(function (value, index, self) {
-          return (
-            index ===
-            self.findIndex(function (find) {
-              return find.id === value.id;
-            })
-          );
-        });
 
     const $button = document.createElement("button");
     $button.classList.add("extension-button");
@@ -59,14 +48,13 @@ observeDom(function ({ $group, $image }) {
 
       this.disabled = true;
       this.classList.add("loading");
-      let videoUrls = mixedVideos.map(vid => vid.video)
       // for (const video of mixedVideos) {
       //   await downloadVideo(video.video, video.text);
       // }
       //
       chrome.runtime.sendMessage("jgklidcgogalpfifgodfbfjegocpjehh", {
         action: 'download',
-        payload: {urls: videoUrls}
+        payload: { data: videoMap[postID] }
       })
       this.classList.remove("loading");
       this.classList.add("success");
