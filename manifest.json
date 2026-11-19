@@ -11,6 +11,19 @@
   "background": {
     "service_worker": "background.js"
   },
+  "action": {
+    "default_title": "Twitter video downloader settings",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  },
   "permissions": [
     "nativeMessaging",
     "contextMenus",
@@ -22,18 +35,15 @@
     {
       "run_at": "document_start",
       "matches": ["*://*.twitter.com/*", "*://*.x.com/*"],
-      "js": ["inject.js"],
+      "js": ["content.js"],
+      "world": "MAIN",
       "css": ["content.css"]
-    }
-  ],
-  "web_accessible_resources": [
+    },
     {
-      "resources": ["content.js"],
-      "matches": ["*://*.twitter.com/*", "*://*.x.com/*"]
+      "run_at": "document_start",
+      "matches": ["*://*.twitter.com/*", "*://*.x.com/*"],
+      "js": ["inject.js"]
     }
   ],
-  "host_permissions": ["*://*.twitter.com/*", "*://*.x.com/*"],
-  "externally_connectable": {
-    "matches": ["*://*.twitter.com/*", "*://*.x.com/*"]
-  }
+  "host_permissions": ["*://*.twitter.com/*", "*://*.x.com/*"]
 }

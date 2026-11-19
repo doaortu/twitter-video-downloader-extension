@@ -76,6 +76,14 @@ const options = {
           },
         },
         {
+          from: path.resolve(__dirname, "public/options.html"),
+          to: "options.html",
+        },
+        {
+          from: path.resolve(__dirname, "public/options.js"),
+          to: "options.js",
+        },
+        {
           from: path.resolve(__dirname, "public/icon-16.png"),
           to: "icons",
         },

@@ -1,11 +1,39 @@
+import { debug } from "./debug";
+
+const API_URL_REGEX = /(api\.)?(twitter|x)\.com\/(i\/api\/)?(2|graphql|1\.1)\//i;
+
+function shouldIntercept(url) {
+  return typeof url === "string" && API_URL_REGEX.test(url);
+}
+
+function handleResponse(response, callback) {
+  try {
+    // Clone before the page reads the body.
+    response
+      .clone()
+      .json()
+      .then((data) => {
+        try {
+          callback(data);
+        } catch (e) {
+          debug("failed to parse API response", e);
+        }
+      })
+      .catch(() => {});
+  } catch (e) {
+    debug("failed to parse API response", e);
+  }
+}
+
 export default function (callback) {
+  hookXHR(callback);
+  hookFetch(callback);
+}
+
+function hookXHR(callback) {
   const xhrOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (_, requestUrl) {
-    if (
-      /(api\.)?(twitter|x)\.com\/(i\/api\/)?(2|graphql|1\.1)\//i.test(
-        requestUrl
-      )
-    ) {
+    if (shouldIntercept(requestUrl)) {
       const xhrSend = this.send;
       this.send = function () {
         const xhrStateChange = this.onreadystatechange;
@@ -15,14 +43,38 @@ export default function (callback) {
             try {
               callback(JSON.parse(responseText));
             } catch (e) {
-              console.log(e);
+              debug("failed to parse API response", e);
             }
           }
-          return xhrStateChange.apply(this, arguments);
+          if (xhrStateChange) {
+            return xhrStateChange.apply(this, arguments);
+          }
         };
         return xhrSend.apply(this, arguments);
       };
     }
     return xhrOpen.apply(this, arguments);
+  };
+}
+
+function hookFetch(callback) {
+  if (typeof window.fetch !== "function") {
+    return;
+  }
+  const originalFetch = window.fetch;
+  window.fetch = function (...args) {
+    const input = args[0];
+    const requestUrl =
+      typeof input === "string" ? input : input && input.url ? input.url : "";
+
+    const promise = originalFetch.apply(this, args);
+    if (!shouldIntercept(requestUrl)) {
+      return promise;
+    }
+
+    return promise.then((response) => {
+      handleResponse(response, callback);
+      return response;
+    });
   };
 }

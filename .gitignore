@@ -2,3 +2,6 @@
 .DS_Store
 node_modules
 extension.zip
+*.har
+*.log
+console.error

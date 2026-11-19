@@ -1,3 +1,17 @@
+import { warn } from "./debug";
+
+/*
+ * X timeline schema snapshot (2026-11):
+ *   instructions[].__typename / .type
+ *   entries[].content.content.tweet_results.result
+ *   tweet.details.full_text / created_at_ms
+ *   tweet.counts.*
+ *   tweet.media_entities2
+ *   tweet.legacy.retweeted_status_results
+ * Older shapes are kept as fallbacks in the helpers below.
+ */
+let warnedEmptyParse = false;
+
 export default function (response) {
   const instructions = findV2(response, "instructions");
   if (!instructions) {
@@ -7,6 +21,16 @@ export default function (response) {
   if (err) {
     console.error(err);
     return false;
+  }
+  if (parsedTweets && Object.keys(parsedTweets).length === 0 && !warnedEmptyParse) {
+    warnedEmptyParse = true;
+    const first = instructions[0] ?? {};
+    warn(
+      "no media tweets parsed. instruction types:",
+      instructions.map((i) => i.type ?? i.__typename),
+      "first instruction keys:",
+      Object.keys(first)
+    );
   }
 
   return parsedTweets;
@@ -25,17 +49,21 @@ function parseInstructions(instructions) {
     }
   };
 
-  const pinnedTweet = instructions.find(i => i.type == "TimelinePinEntry")
+  const pinnedTweet = instructions.find(
+    (i) => instructionType(i) === "TimelinePinEntry"
+  );
   if (pinnedTweet) {
-    addTweet(pinnedTweet?.entry?.content?.itemContent?.tweet_results?.result);
+    addTweet(entryTweetResult(pinnedTweet?.entry));
   }
-  const tweetsData = instructions.find((i) => i.type == "TimelineAddEntries");
+  const tweetsData = instructions.find(
+    (i) => instructionType(i) === "TimelineAddEntries"
+  );
   if (!tweetsData) {
     return resultMap;
   }
 
   tweetsData.entries.forEach((tweet) => {
-    const data = tweet?.content?.itemContent?.tweet_results?.result;
+    const data = entryTweetResult(tweet);
     if (data !== undefined) {
       addTweet(data);
       return;
@@ -43,12 +71,35 @@ function parseInstructions(instructions) {
     // conversation tweets and profile media tabs
     if (tweet?.content?.items) {
       tweet.content.items.forEach((item) => {
-        addTweet(item?.item?.itemContent?.tweet_results?.result);
+        addTweet(itemTweetResult(item));
       });
     }
   });
 
   return resultMap;
+}
+
+// X has used both `type` and `__typename` for timeline instruction types.
+function instructionType(instruction) {
+  return instruction?.type ?? instruction?.__typename;
+}
+
+// Timeline entries used `content.itemContent`; newer responses use
+// `content.content` (TimelineTimelineItem).
+function entryTweetResult(entry) {
+  return (
+    entry?.content?.itemContent?.tweet_results?.result ??
+    entry?.content?.content?.tweet_results?.result
+  );
+}
+
+// Conversation modules wrap the item one level deeper.
+function itemTweetResult(item) {
+  return (
+    item?.item?.itemContent?.tweet_results?.result ??
+    item?.item?.content?.tweet_results?.result ??
+    item?.item?.content?.content?.tweet_results?.result
+  );
 }
 
 function parseTweetResult(result) {
@@ -65,7 +116,7 @@ function parseTweetResult(result) {
 
 /**
  * X wraps timeline tweets in TweetWithVisibilityResults and nested retweets in
- * legacy.retweeted_status_result. Unwrap them until we reach the actual tweet.
+ * legacy.retweeted_status_result(s). Unwrap them until we reach the actual tweet.
  */
 function unwrapTweet(result) {
   let tweet = result;
@@ -74,9 +125,17 @@ function unwrapTweet(result) {
       tweet = tweet.tweet;
     } else if (tweet.tweet && !tweet.legacy) {
       tweet = tweet.tweet;
-    } else if (tweet.legacy?.retweeted_status_result?.result) {
-      tweet = tweet.legacy.retweeted_status_result.result;
     } else {
+      const retweet =
+        tweet.legacy?.retweeted_status_result ??
+        tweet.legacy?.retweeted_status_results;
+      const inner = Array.isArray(retweet)
+        ? retweet[0]
+        : retweet?.result ?? retweet?.tweet ?? retweet;
+      if (inner && inner !== tweet) {
+        tweet = inner;
+        continue;
+      }
       break;
     }
   }
@@ -84,15 +143,23 @@ function unwrapTweet(result) {
 }
 
 function parseTweet(tweet) {
-  if (!tweet?.legacy?.extended_entities) return false;
+  const media = mediaOf(tweet);
+  if (!media.length) return false;
+
+  const legacy = tweet?.legacy ?? {};
+  const details = tweet?.details ?? {};
+  const counts = tweet?.counts ?? legacy;
   // X moved user fields from legacy to core/avatar (2025+ API shape).
   const user = tweet?.core?.user_results?.result;
   const userLegacy = user?.legacy;
   return {
     id: tweet?.rest_id,
     type: "media",
-    text: textify(tweet?.legacy),
-    media: parseMedia(tweet?.legacy?.extended_entities),
+    text: textify(tweet),
+    created_at: toISOString(
+      details.created_at_ms ?? legacy.created_at ?? tweet?.created_at
+    ),
+    media: parseMedia(media),
     account: {
       avatar:
         user?.avatar?.image_url ??
@@ -106,12 +173,23 @@ function parseTweet(tweet) {
         user?.core?.name ?? userLegacy?.name ?? defaultAvatar.fullName,
     },
     stats: {
-      comments: tweet?.legacy?.reply_count ?? 0,
-      repost: tweet?.legacy?.retweet_count ?? 0,
-      like: tweet?.legacy?.favorite_count ?? 0,
-      view: Number(tweet?.views?.count ?? tweet?.legacy?.view_count ?? 0),
+      comments: counts.reply_count ?? legacy.reply_count ?? 0,
+      repost: counts.retweet_count ?? legacy.retweet_count ?? 0,
+      like: counts.favorite_count ?? legacy.favorite_count ?? 0,
+      view: Number(tweet?.views?.count ?? legacy.view_count ?? 0),
     },
   };
+}
+
+// Media lives in `media_entities2` in the newer API and in
+// `legacy.extended_entities.media` in the older one.
+function mediaOf(tweet) {
+  const media =
+    tweet?.media_entities2 ??
+    tweet?.legacy?.extended_entities?.media ??
+    tweet?.extended_entities?.media ??
+    tweet?.media;
+  return Array.isArray(media) ? media : [];
 }
 
 // function parseRetweet(tweet) {
@@ -134,8 +212,7 @@ function parseTweet(tweet) {
 //   }
 // }
 
-function parseMedia(extended_entities) {
-  const medias = extended_entities?.media;
+function parseMedia(medias) {
   if (!Array.isArray(medias)) return [];
   return medias
     .filter(onlyVideoAndPhoto)
@@ -155,7 +232,7 @@ function parseMedia(extended_entities) {
 function extractVideoUrl(media) {
   const variants = media?.video_info?.variants;
   if (!Array.isArray(variants)) {
-    return media?.media_url_https;
+    return undefined;
   }
   const video = variants
     .filter(function (variant) {
@@ -221,20 +298,37 @@ const defaultAvatar = {
   fullName: "Uknown Sender",
 };
 
-function textify(entity) {
-  const entityId = entity.id_str || entity.conversation_id_str;
-
-  if (!entity.full_text) {
-    return entityId;
+/**
+ * Converts X's "Wed Apr 08 21:03:27 +0000 2026" to a sortable ISO string.
+ * Falls back to the raw value if it cannot be parsed.
+ */
+function toISOString(createdAt) {
+  if (createdAt === undefined || createdAt === null || createdAt === "") {
+    return undefined;
   }
-
-  let text = entity.full_text;
-
-  if (!text) {
-    text = entityId;
+  if (typeof createdAt === "string" && /^\d+$/.test(createdAt)) {
+    createdAt = Number(createdAt);
   }
+  const date = new Date(createdAt);
+  if (isNaN(date.getTime())) {
+    return createdAt;
+  }
+  return date.toISOString();
+}
 
-  return text;
+function textify(tweet) {
+  const text =
+    tweet?.details?.full_text ??
+    tweet?.legacy?.full_text ??
+    tweet?.full_text;
+  if (text) {
+    return text;
+  }
+  return (
+    tweet?.rest_id ??
+    tweet?.legacy?.id_str ??
+    tweet?.legacy?.conversation_id_str
+  );
 }
 
 function onlyVideoAndPhoto(media) {

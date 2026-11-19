@@ -1,5 +1,9 @@
 import browser from "webextension-polyfill";
 
+chrome.action.onClicked.addListener(() => {
+  chrome.runtime.openOptionsPage();
+});
+
 browser.runtime.onInstalled.addListener(function() {
   chrome.contextMenus.create({
     id: "start-session",
@@ -33,12 +37,10 @@ chrome.contextMenus.onClicked.addListener((info) => {
   if (info.menuItemId == "start-session") {
     nativePort = connectNative();
     let keepAliveRef = keepAlive();
-    console.log("setting keepAliveRef", keepAliveRef);
     chrome.storage.local.set({ keepAliveRef });
   } else if (info.menuItemId == "stop-session") {
     nativePort?.disconnect();
     chrome.storage.local.get("keepAliveRef", function(res) {
-      console.log("getting keepAliveRef", res.keepAliveRef);
       clearInterval(res.keepAliveRef);
     });
     chrome.storage.local.set({ keepAliveRef: null });
@@ -47,7 +49,6 @@ chrome.contextMenus.onClicked.addListener((info) => {
 
 function handleMessage(message) {
   if (message?.action !== "download") {
-    console.log("unknown command");
     return;
   }
   if (!nativePort) {
@@ -77,7 +78,6 @@ chrome.runtime.onMessage.addListener(handleMessage);
 chrome.runtime.onMessageExternal.addListener(handleMessage);
 
 function onNativeMessage(message) {
-  console.log(message);
   if(message.success) successJob += 1;
   showNotif('Download Progress', 'done: ' + successJob + ', out of: ' + totalJob)
 }

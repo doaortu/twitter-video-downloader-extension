@@ -1,0 +1,1 @@
+const checkbox=document.getElementById("debug"),status=document.getElementById("status");chrome.storage.local.get({debug:!1},(e=>{checkbox.checked=!!e.debug})),checkbox.addEventListener("change",(()=>{chrome.storage.local.set({debug:checkbox.checked},(()=>{status.textContent=checkbox.checked?"Debug logging enabled.":"Debug logging disabled."}))}));

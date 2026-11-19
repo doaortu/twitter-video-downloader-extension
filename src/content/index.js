@@ -5,26 +5,38 @@ import observeDom from "./observe";
 import Button from "./button.html";
 import ExternalLink from "./external-link.html"
 import Mustache from "mustache";
+import { debug } from "./debug";
+
+debug("content script loaded");
 
 let videoMap = {};
 onRequestDone(function (response) {
   const parsedTweets = parseRequest(response);
   if (parsedTweets) {
-    // console.log(parsedTweets)
+    const count = Object.keys(parsedTweets).length;
+    if (count) {
+      debug("parsed", count, "posts");
+    }
     videoMap = { ...videoMap, ...parsedTweets }
   }
 });
 
+const warnedPostIDs = new Set();
+
 observeDom(function ({ $group, postID }) {
   const findVideo = postID in videoMap
   if(!findVideo) {
-    // console.log(`video not found, with ID: ${postID}`)
+    if (!warnedPostIDs.has(postID)) {
+      warnedPostIDs.add(postID);
+      debug("no video for DOM post", postID);
+    }
   }
   const checkExtensionButton = $group.getAttribute(
     "data-twitter-video-downloader-extension"
   );
   if (findVideo && !checkExtensionButton) {
     $group.setAttribute("data-twitter-video-downloader-extension", "true");
+    $group.setAttribute("data-twitter-video-downloader-post-id", postID);
     const $svg = $group.querySelector("svg");
     const { width, height } = $svg
       ? $svg.getBoundingClientRect()
@@ -42,6 +54,7 @@ observeDom(function ({ $group, postID }) {
       })
     );
     $group.appendChild($button);
+    debug("button added for", postID);
     // link($group, mixedVideos[0], width, height)
     $button.addEventListener("click", async function (event) {
       event.preventDefault();
