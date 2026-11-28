@@ -14,6 +14,14 @@ function applyDebugSetting(value) {
   } catch (e) {
     // localStorage can be unavailable in some contexts.
   }
+  window.postMessage(
+    {
+      source: "twitter-video-downloader",
+      action: "debug-changed",
+      enabled: !!value,
+    },
+    "*"
+  );
 }
 
 chrome.storage.local.get({ debug: false }, (result) => {

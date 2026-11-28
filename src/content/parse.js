@@ -12,6 +12,14 @@ import { warn } from "./debug";
  */
 let warnedEmptyParse = false;
 
+export function hasTimeline(response) {
+  return !!findV2(response, "instructions");
+}
+
+export function hasTweetResults(response) {
+  return !!findV2(response, "tweet_results");
+}
+
 export default function (response) {
   const instructions = findV2(response, "instructions");
   if (!instructions) {

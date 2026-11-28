@@ -1,16 +1,28 @@
 import onRequestDone from "./xhr";
-import parseRequest from "./parse";
+import parseRequest, { hasTimeline, hasTweetResults } from "./parse";
 // import downloadVideo from "./download";
 import observeDom from "./observe";
 import Button from "./button.html";
 import ExternalLink from "./external-link.html"
 import Mustache from "mustache";
-import { debug } from "./debug";
+import {
+  debug,
+  installDebugUi,
+  recordResponse,
+  setVideoMap,
+} from "./debug";
 
+installDebugUi();
 debug("content script loaded");
 
 let videoMap = {};
-onRequestDone(function (response) {
+onRequestDone(function (response, url) {
+  const isTimelineUrl = /(Timeline|TweetDetail|UserTweets|SearchTimeline)/i.test(
+    url || ""
+  );
+  if (hasTweetResults(response) || (hasTimeline(response) && isTimelineUrl)) {
+    recordResponse(url, response);
+  }
   const parsedTweets = parseRequest(response);
   if (parsedTweets) {
     const count = Object.keys(parsedTweets).length;
@@ -18,6 +30,7 @@ onRequestDone(function (response) {
       debug("parsed", count, "posts");
     }
     videoMap = { ...videoMap, ...parsedTweets }
+    setVideoMap(videoMap);
   }
 });
 

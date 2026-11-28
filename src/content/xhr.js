@@ -6,7 +6,7 @@ function shouldIntercept(url) {
   return typeof url === "string" && API_URL_REGEX.test(url);
 }
 
-function handleResponse(response, callback) {
+function handleResponse(response, callback, requestUrl) {
   try {
     // Clone before the page reads the body.
     response
@@ -14,7 +14,7 @@ function handleResponse(response, callback) {
       .json()
       .then((data) => {
         try {
-          callback(data);
+          callback(data, requestUrl);
         } catch (e) {
           debug("failed to parse API response", e);
         }
@@ -41,7 +41,7 @@ function hookXHR(callback) {
           const { readyState, responseText } = this;
           if (readyState === XMLHttpRequest.DONE && responseText) {
             try {
-              callback(JSON.parse(responseText));
+              callback(JSON.parse(responseText), requestUrl);
             } catch (e) {
               debug("failed to parse API response", e);
             }
@@ -73,7 +73,7 @@ function hookFetch(callback) {
     }
 
     return promise.then((response) => {
-      handleResponse(response, callback);
+      handleResponse(response, callback, requestUrl);
       return response;
     });
   };
